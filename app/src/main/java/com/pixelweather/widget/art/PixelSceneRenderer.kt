@@ -311,6 +311,34 @@ object PixelSceneRenderer {
             SceneTheme.CITY -> drawCityScene(state, frame, horizonY, p, ::setPx, ::fillRect)
         }
 
+        // 4b. Shimmering water reflection of silhouettes/lights above the horizon
+        val reflMaxDepth = (32 * detail).coerceAtMost(fineH - fineHorizon - 1)
+        for (dy in 1..reflMaxDepth) {
+            val srcY = fineHorizon - dy
+            val dstY = fineHorizon + dy
+            if (srcY < 0 || dstY >= fineH) continue
+            val waveDx = (sin((dstY.toFloat() / detail + frame) * 0.65) * 1.4 * detail).toInt()
+            val fade = 1f - dy.toFloat() / reflMaxDepth
+            for (fx in 0 until fineW) {
+                val srcX = (fx + waveDx).coerceIn(0, fineW - 1)
+                val srcCol = pixels[srcY * fineW + srcX]
+                // Only reflect darker silhouettes or bright window/lamp lights (skip sky)
+                if (srcCol == p.cliffNear || srcCol == p.cliffFar || srcCol == p.silhouette ||
+                    srcCol == p.windowGlow || srcCol == p.lighthouseBody || srcCol == p.lighthouseStripe
+                ) {
+                    val dstIdx = dstY * fineW + fx
+                    val waterCol = pixels[dstIdx]
+                    if (waterCol != p.reflection && ((dy + fx + frame) % 3 != 0)) {
+                        val blend = 0.42f * fade
+                        val r = (Color.red(waterCol) * (1f - blend) + Color.red(srcCol) * blend).toInt()
+                        val g = (Color.green(waterCol) * (1f - blend) + Color.green(srcCol) * blend).toInt()
+                        val b = (Color.blue(waterCol) * (1f - blend) + Color.blue(srcCol) * blend).toInt()
+                        pixels[dstIdx] = Color.rgb(r, g, b)
+                    }
+                }
+            }
+        }
+
         // 5. Fine-resolution foreground swaying reeds & seasonal accents
         drawForegroundReeds(frame, detail, fineW, fineH, p.silhouette, season, ::setFine)
 
@@ -750,15 +778,32 @@ object PixelSceneRenderer {
         fillRect(110, 24, 1, 10, p.silhouette)
         if (frame % 2 == 0) setPx(110, 23, p.lighthouseStripe)
 
-        // Waterfront promenade & moving traffic lights
+        // Cable-stayed bridge in midground (inspired by coastal city skylines)
+        val bridgeY = horizonY - 12
+        fillRect(0, bridgeY, BASE_W, 2, p.silhouette)
+        listOf(52, 108).forEach { pylonX ->
+            fillRect(pylonX, horizonY - 34, 3, 34, p.cliffNear)
+            for (k in 1..18) {
+                setPx(pylonX - k, horizonY - 32 + k, p.cliffFar)
+                setPx(pylonX + 2 + k, horizonY - 32 + k, p.cliffFar)
+            }
+        }
+
+        // Waterfront promenade & moving commuter train
         fillRect(0, horizonY, BASE_W, 4, p.silhouette)
         for (lx in 10 until BASE_W step 28) {
             fillRect(lx, horizonY - 4, 1, 4, p.silhouette)
             setPx(lx, horizonY - 5, p.windowGlow)
         }
-        val carX = (frame * 16) % BASE_W
-        fillRect(carX, horizonY - 1, 4, 1, p.celestial)
-        fillRect((carX + 68) % BASE_W, horizonY - 1, 4, 1, p.lighthouseStripe)
+        val trainBaseX = (frame * 9) % (BASE_W + 60) - 50
+        for (car in 0 until 4) {
+            val cx = trainBaseX + car * 14
+            fillRect(cx, horizonY - 6, 12, 5, p.lighthouseBody)
+            fillRect(cx, horizonY - 3, 12, 1, p.lighthouseStripe)
+            fillRect(cx + 2, horizonY - 5, 2, 2, p.windowGlow)
+            fillRect(cx + 6, horizonY - 5, 2, 2, p.windowGlow)
+            fillRect(cx + 9, horizonY - 5, 2, 2, p.windowGlow)
+        }
 
         // Lower foreground embankment
         for (x in 0 until BASE_W) {
