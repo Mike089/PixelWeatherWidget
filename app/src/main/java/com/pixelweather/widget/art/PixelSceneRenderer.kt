@@ -15,12 +15,6 @@ object PixelSceneRenderer {
     // Logical grid used by all scene drawing code
     private const val BASE_W = 160
     private const val BASE_H = 120
-    // Detail factor: the real canvas has DETAIL x DETAIL finer pixels per logical pixel
-    private const val DETAIL = 2
-    private const val FINE_W = BASE_W * DETAIL
-    private const val FINE_H = BASE_H * DETAIL
-    // Final nearest-neighbor upscale (keeps hard pixel edges)
-    private const val SCALE = 2
 
     private val bayer4x4 = arrayOf(
         intArrayOf(0, 8, 2, 10),
@@ -35,38 +29,50 @@ object PixelSceneRenderer {
         theme: SceneTheme = SceneTheme.COAST,
         cityName: String = "",
         season: Season = Season.current(),
-        moonPhase: Float = WidgetWeatherData.moonPhaseFraction()
+        moonPhase: Float = WidgetWeatherData.moonPhaseFraction(),
+        highRes: Boolean = false
     ): Bitmap {
-        val p = PixelPalettes.forState(state)
-        val pixels = IntArray(FINE_W * FINE_H)
-        val horizonY = 74
-        val fineHorizon = horizonY * DETAIL
+        val detail = if (highRes) 4 else 3
+        val scale = if (highRes) 2 else 1
+        val fineW = BASE_W * detail
+        val fineH = BASE_H * detail
 
-        // Fine-resolution pixel (small detail: stars, rain, dithering)
+        val p = PixelPalettes.forState(state)
+        val pixels = IntArray(fineW * fineH)
+        val horizonY = 74
+        val fineHorizon = horizonY * detail
+
+        // Fine-resolution pixel (small detail: stars, rain, dithering, reeds, branches)
         fun setFine(fx: Int, fy: Int, color: Int) {
-            if (fx in 0 until FINE_W && fy in 0 until FINE_H) {
-                pixels[fy * FINE_W + fx] = color
+            if (fx in 0 until fineW && fy in 0 until fineH) {
+                pixels[fy * fineW + fx] = color
             }
         }
 
-        // Logical pixel -> DETAIL x DETAIL block (keeps silhouettes & shapes)
+        fun fillFineRect(fx0: Int, fy0: Int, fw: Int, fh: Int, color: Int) {
+            for (fy in fy0 until fy0 + fh) {
+                for (fx in fx0 until fx0 + fw) setFine(fx, fy, color)
+            }
+        }
+
+        // Logical pixel -> detail x detail block (keeps silhouettes & shapes)
         fun setPx(x: Int, y: Int, color: Int) {
-            for (dy in 0 until DETAIL) {
-                for (dx in 0 until DETAIL) setFine(x * DETAIL + dx, y * DETAIL + dy, color)
+            for (dy in 0 until detail) {
+                for (dx in 0 until detail) setFine(x * detail + dx, y * detail + dy, color)
             }
         }
 
         fun fillRect(x0: Int, y0: Int, w: Int, h: Int, color: Int) {
-            for (fy in (y0 * DETAIL) until ((y0 + h) * DETAIL)) {
-                for (fx in (x0 * DETAIL) until ((x0 + w) * DETAIL)) setFine(fx, fy, color)
+            for (fy in (y0 * detail) until ((y0 + h) * detail)) {
+                for (fx in (x0 * detail) until ((x0 + w) * detail)) setFine(fx, fy, color)
             }
         }
 
         // Circles computed at fine resolution for smoother rounded edges
         fun fillCircle(cx: Int, cy: Int, r: Int, color: Int) {
-            val fcx = cx * DETAIL + DETAIL / 2
-            val fcy = cy * DETAIL + DETAIL / 2
-            val fr = r * DETAIL
+            val fcx = cx * detail + detail / 2
+            val fcy = cy * detail + detail / 2
+            val fr = r * detail
             for (fy in (fcy - fr)..(fcy + fr)) {
                 for (fx in (fcx - fr)..(fcx + fr)) {
                     val dx = fx - fcx
@@ -77,10 +83,10 @@ object PixelSceneRenderer {
         }
 
         fun drawDitheredSun(cx: Int, cy: Int, coreR: Int, glowR: Int, coreColor: Int, glowColor: Int) {
-            val fcx = cx * DETAIL + DETAIL / 2
-            val fcy = cy * DETAIL + DETAIL / 2
-            val fCore = coreR * DETAIL
-            val fGlow = glowR * DETAIL
+            val fcx = cx * detail + detail / 2
+            val fcy = cy * detail + detail / 2
+            val fCore = coreR * detail
+            val fGlow = glowR * detail
             for (fy in (fcy - fGlow)..(fcy + fGlow)) {
                 for (fx in (fcx - fGlow)..(fcx + fGlow)) {
                     val dx = fx - fcx
@@ -98,10 +104,10 @@ object PixelSceneRenderer {
             }
         }
 
-        // 1. Sky gradient with fine Bayer 4x4 dithering (3 bands for smoother blend)
+        // 1. Sky gradient with fine Bayer 4x4 dithering
         for (fy in 0 until fineHorizon) {
             val t = fy.toFloat() / fineHorizon
-            for (fx in 0 until FINE_W) {
+            for (fx in 0 until fineW) {
                 val threshold = (bayer4x4[fy and 3][fx and 3] + 0.5f) / 16f
                 val c = if (t < 0.5f) {
                     val localT = t * 2f
@@ -119,45 +125,45 @@ object PixelSceneRenderer {
         when (state) {
             WeatherState.DAWN_FOG -> {
                 drawDitheredSun(42, 60, 8, 22, p.celestial, p.celestialGlow)
-                for (fy in (62 * DETAIL) until fineHorizon) {
-                    val density = (fy - 62 * DETAIL).toFloat() / (fineHorizon - 62 * DETAIL)
-                    for (fx in 0 until FINE_W) {
+                for (fy in (62 * detail) until fineHorizon) {
+                    val density = (fy - 62 * detail).toFloat() / (fineHorizon - 62 * detail)
+                    for (fx in 0 until fineW) {
                         val threshold = (bayer4x4[fy and 3][(fx + frame) and 3] + 0.5f) / 16f
                         if (density * 0.8f + 0.2f > threshold) setFine(fx, fy, p.cloudOrFog)
                     }
                 }
                 val wingUp = (frame / 2) % 2 == 0
-                drawBird(58 + frame, 34 - (frame % 2), p.silhouette, wingUp, ::setPx)
-                drawBird(70 + frame, 29 + (frame % 2), p.silhouette, !wingUp, ::setPx)
-                drawBird(80 + frame, 37 - (frame % 2), p.silhouette, wingUp, ::setPx)
+                drawFineBird(58 + frame, 34 - (frame % 2), detail, p.silhouette, wingUp, ::setFine)
+                drawFineBird(70 + frame, 29 + (frame % 2), detail, p.silhouette, !wingUp, ::setFine)
+                drawFineBird(80 + frame, 37 - (frame % 2), detail, p.silhouette, wingUp, ::setFine)
             }
             WeatherState.SUNNY -> {
                 drawDitheredSun(116, 26, 7, 19, p.celestial, p.celestialGlow)
-                drawCloud((52 + cloudDrift) % (BASE_W - 22), 26, p.cloudOrFog, ::fillRect)
-                drawCloud((10 + cloudDrift / 2) % (BASE_W - 22), 40, p.cloudOrFog, ::fillRect)
+                drawFineCloud((52 + cloudDrift) % (BASE_W - 22), 26, detail, p.cloudOrFog, p.skyLow, ::fillFineRect)
+                drawFineCloud((10 + cloudDrift / 2) % (BASE_W - 22), 40, detail, p.cloudOrFog, p.skyLow, ::fillFineRect)
                 val wingUp = (frame / 2) % 2 == 0
-                drawBird(34 + frame, 22, p.silhouette, wingUp, ::setPx)
-                drawBird(44 + frame, 25, p.silhouette, !wingUp, ::setPx)
+                drawFineBird(34 + frame, 22, detail, p.silhouette, wingUp, ::setFine)
+                drawFineBird(44 + frame, 25, detail, p.silhouette, !wingUp, ::setFine)
             }
             WeatherState.CLOUDY_WINDY -> {
                 drawDitheredSun(118, 28, 5, 14, p.celestialGlow, p.cloudOrFog)
-                drawCloud((14 + cloudDrift) % (BASE_W - 22), 24, p.cloudOrFog, ::fillRect)
-                drawCloud((56 + cloudDrift) % (BASE_W - 22), 18, p.cloudOrFog, ::fillRect)
-                drawCloud((98 + cloudDrift) % (BASE_W - 22), 28, p.cloudOrFog, ::fillRect)
-                drawCloud((36 + cloudDrift / 2) % (BASE_W - 22), 38, p.celestialGlow, ::fillRect)
+                drawFineCloud((14 + cloudDrift) % (BASE_W - 22), 24, detail, p.cloudOrFog, p.skyMid, ::fillFineRect)
+                drawFineCloud((56 + cloudDrift) % (BASE_W - 22), 18, detail, p.cloudOrFog, p.skyMid, ::fillFineRect)
+                drawFineCloud((98 + cloudDrift) % (BASE_W - 22), 28, detail, p.cloudOrFog, p.skyMid, ::fillFineRect)
+                drawFineCloud((36 + cloudDrift / 2) % (BASE_W - 22), 38, detail, p.celestialGlow, p.skyLow, ::fillFineRect)
                 val windShift = (frame * 6) % BASE_W
                 listOf(28, 44, 56).forEachIndexed { idx, wy ->
                     val wx = (14 + idx * 45 + windShift) % (BASE_W - 22)
-                    fillRect(wx, wy, 16, 1, p.cloudOrFog)
-                    fillRect(wx + 4, wy + 2, 10, 1, p.celestialGlow)
+                    fillFineRect(wx * detail, wy * detail, 16 * detail, 1, p.cloudOrFog)
+                    fillFineRect((wx + 4) * detail, (wy + 2) * detail, 10 * detail, 1, p.celestialGlow)
                 }
             }
             WeatherState.SUNSET -> {
                 drawDitheredSun(94, 62, 10, 26, p.celestial, p.celestialGlow)
-                drawCloud((22 + cloudDrift / 2) % (BASE_W - 22), 34, p.cloudOrFog, ::fillRect)
+                drawFineCloud((22 + cloudDrift / 2) % (BASE_W - 22), 34, detail, p.cloudOrFog, p.skyMid, ::fillFineRect)
                 val wingUp = (frame / 2) % 2 == 0
-                drawBird(46 + frame, 42, p.silhouette, wingUp, ::setPx)
-                drawBird(56 + frame, 45, p.silhouette, !wingUp, ::setPx)
+                drawFineBird(46 + frame, 42, detail, p.silhouette, wingUp, ::setFine)
+                drawFineBird(56 + frame, 45, detail, p.silhouette, !wingUp, ::setFine)
             }
             WeatherState.CLEAR_NIGHT -> {
                 val stars = listOf(
@@ -166,33 +172,30 @@ object PixelSceneRenderer {
                     26 to 36, 140 to 10, 78 to 8, 124 to 42
                 )
                 stars.forEachIndexed { idx, (sx, sy) ->
-                    val fx = sx * DETAIL
-                    val fy = sy * DETAIL
+                    val fx = sx * detail
+                    val fy = sy * detail
                     val twinkle = (idx + frame) % 4 == 0
                     setFine(fx, fy, p.celestial)
                     if (twinkle) {
-                        // Small sparkle cross
                         setFine(fx - 1, fy, p.celestialGlow)
                         setFine(fx + 1, fy, p.celestialGlow)
                         setFine(fx, fy - 1, p.celestialGlow)
                         setFine(fx, fy + 1, p.celestialGlow)
                     }
                 }
-                // Extra faint micro-stars only visible at fine resolution
-                for (i in 0 until 40) {
-                    val fx = (i * 53 + 17) % FINE_W
+                for (i in 0 until 45) {
+                    val fx = (i * 53 + 17) % fineW
                     val fy = (i * 29 + 11) % (fineHorizon - 30)
                     if ((i + frame / 3) % 5 != 0) setFine(fx, fy, p.celestialGlow)
                 }
                 if (frame % 12 in 2..5) {
                     val step = (frame % 12) - 2
-                    val fx = (40 + step * 12) * DETAIL
-                    val fy = (14 + step * 4) * DETAIL
-                    for (k in 0 until 8) {
+                    val fx = (40 + step * 12) * detail
+                    val fy = (14 + step * 4) * detail
+                    for (k in 0 until 10) {
                         setFine(fx - k * 2, fy - k, if (k < 2) p.celestial else p.celestialGlow)
                     }
                 }
-                // Real lunar phase (0 = new, 0.5 = full, 1 = new)
                 val cx = 46
                 val cy = 24
                 val r = 7
@@ -200,9 +203,9 @@ object PixelSceneRenderer {
                 val illum = (1f - cos(moonPhase * 2.0 * Math.PI)).toFloat() / 2f
                 if (illum < 0.92f) {
                     val isWaxing = moonPhase < 0.5f
-                    val fr = r * DETAIL
-                    val fcx = cx * DETAIL + DETAIL / 2
-                    val fcy = cy * DETAIL + DETAIL / 2
+                    val fr = r * detail
+                    val fcx = cx * detail + detail / 2
+                    val fcy = cy * detail + detail / 2
                     val shadowOffset = ((if (isWaxing) -1f else 1f) * (1f + illum * fr * 1.6f)).toInt()
                     for (fy in (fcy - fr)..(fcy + fr)) {
                         for (fx in (fcx - fr)..(fcx + fr)) {
@@ -210,16 +213,15 @@ object PixelSceneRenderer {
                             val dy = fy - fcy
                             if (dx * dx + dy * dy <= fr * fr) {
                                 val sdx = fx - (fcx + shadowOffset)
-                                if (sdx * sdx + dy * dy <= (fr + 2) * (fr + 2)) {
+                                if (sdx * sdx + dy * dy <= (fr + detail) * (fr + detail)) {
                                     setFine(fx, fy, p.skyTop)
                                 }
                             }
                         }
                     }
                 } else {
-                    // Full moon craters
-                    val fcx = cx * DETAIL
-                    val fcy = cy * DETAIL
+                    val fcx = cx * detail
+                    val fcy = cy * detail
                     listOf(-4 to -3, 3 to 2, -2 to 5, 5 to -4).forEach { (dx, dy) ->
                         setFine(fcx + dx, fcy + dy, p.celestialGlow)
                         setFine(fcx + dx + 1, fcy + dy, p.celestialGlow)
@@ -227,28 +229,28 @@ object PixelSceneRenderer {
                 }
             }
             WeatherState.RAIN -> {
-                drawCloud((18 + cloudDrift / 2) % (BASE_W - 22), 22, p.cloudOrFog, ::fillRect)
-                drawCloud((72 + cloudDrift / 2) % (BASE_W - 22), 18, p.cloudOrFog, ::fillRect)
-                drawCloud((112 + cloudDrift / 2) % (BASE_W - 22), 26, p.cloudOrFog, ::fillRect)
+                drawFineCloud((18 + cloudDrift / 2) % (BASE_W - 22), 22, detail, p.cloudOrFog, p.waterLight, ::fillFineRect)
+                drawFineCloud((72 + cloudDrift / 2) % (BASE_W - 22), 18, detail, p.cloudOrFog, p.waterLight, ::fillFineRect)
+                drawFineCloud((112 + cloudDrift / 2) % (BASE_W - 22), 26, detail, p.cloudOrFog, p.waterLight, ::fillFineRect)
             }
             WeatherState.THUNDERSTORM -> {
-                drawCloud((12 + cloudDrift / 2) % (BASE_W - 22), 18, p.cloudOrFog, ::fillRect)
-                drawCloud((54 + cloudDrift / 2) % (BASE_W - 22), 14, p.cloudOrFog, ::fillRect)
-                drawCloud((94 + cloudDrift / 2) % (BASE_W - 22), 20, p.cloudOrFog, ::fillRect)
-                drawCloud((124 + cloudDrift / 2) % (BASE_W - 22), 16, p.cloudOrFog, ::fillRect)
+                drawFineCloud((12 + cloudDrift / 2) % (BASE_W - 22), 18, detail, p.cloudOrFog, p.silhouette, ::fillFineRect)
+                drawFineCloud((54 + cloudDrift / 2) % (BASE_W - 22), 14, detail, p.cloudOrFog, p.silhouette, ::fillFineRect)
+                drawFineCloud((94 + cloudDrift / 2) % (BASE_W - 22), 20, detail, p.cloudOrFog, p.silhouette, ::fillFineRect)
+                drawFineCloud((124 + cloudDrift / 2) % (BASE_W - 22), 16, detail, p.cloudOrFog, p.silhouette, ::fillFineRect)
                 if (frame % 4 == 0 || frame % 4 == 2) {
                     val lx = if (frame % 4 == 0) 108 else 78
-                    drawLightning(lx, 24, p.celestial, ::setPx, ::fillRect)
+                    drawFineLightning(lx, 24, detail, p.celestial, ::setFine, ::fillFineRect)
                 }
             }
             WeatherState.SNOW -> {
-                drawCloud((20 + cloudDrift / 2) % (BASE_W - 22), 20, p.cloudOrFog, ::fillRect)
-                drawCloud((80 + cloudDrift / 2) % (BASE_W - 22), 16, p.cloudOrFog, ::fillRect)
-                drawCloud((118 + cloudDrift / 2) % (BASE_W - 22), 24, p.cloudOrFog, ::fillRect)
+                drawFineCloud((20 + cloudDrift / 2) % (BASE_W - 22), 20, detail, p.cloudOrFog, p.skyMid, ::fillFineRect)
+                drawFineCloud((80 + cloudDrift / 2) % (BASE_W - 22), 16, detail, p.cloudOrFog, p.skyMid, ::fillFineRect)
+                drawFineCloud((118 + cloudDrift / 2) % (BASE_W - 22), 24, detail, p.cloudOrFog, p.skyMid, ::fillFineRect)
             }
         }
 
-        // 3. Water / lower gradient with reflections
+        // 3. Water / lower gradient with fine reflections
         val reflCenter = when (state) {
             WeatherState.DAWN_FOG -> 42
             WeatherState.SUNSET -> 94
@@ -256,22 +258,21 @@ object PixelSceneRenderer {
             WeatherState.THUNDERSTORM -> if (frame % 4 == 0) 108 else 78
             else -> 114
         }
-        val fineReflCenter = reflCenter * DETAIL
-        for (fy in fineHorizon until FINE_H) {
-            val depth = (fy - fineHorizon).toFloat() / (FINE_H - fineHorizon)
-            val logicalY = fy.toFloat() / DETAIL
-            for (fx in 0 until FINE_W) {
+        val fineReflCenter = reflCenter * detail
+        for (fy in fineHorizon until fineH) {
+            val depth = (fy - fineHorizon).toFloat() / (fineH - fineHorizon)
+            val logicalY = fy.toFloat() / detail
+            for (fx in 0 until fineW) {
                 val threshold = (bayer4x4[fy and 3][fx and 3] + 0.5f) / 16f
                 var color = if (depth > threshold) p.waterDeep else p.waterLight
 
-                val waveShift = (sin((logicalY + frame) * 0.55) * 2.5 * DETAIL).toInt()
-                val halfWidth = (15 * DETAIL * (1f - depth * 0.4f)).toInt().coerceAtLeast(3 * DETAIL)
-                if (abs(fx - (fineReflCenter + waveShift)) < halfWidth && ((fy + frame) % 3 == 0)) {
+                val waveShift = (sin((logicalY + frame) * 0.55) * 2.5 * detail).toInt()
+                val halfWidth = (15 * detail * (1f - depth * 0.4f)).toInt().coerceAtLeast(3 * detail)
+                if (abs(fx - (fineReflCenter + waveShift)) < halfWidth && ((fy + frame) % (detail + 1) == 0)) {
                     color = p.reflection
                 }
-                // Thin shimmering wave lines across the water
-                val waveRow = (fy + frame) % 9 == 0
-                if (waveRow && ((fx / 6 + fy + frame) % 5 == 0)) {
+                val waveRow = (fy + frame) % (detail * 4 + 1) == 0
+                if (waveRow && ((fx / (detail * 3) + fy + frame) % 5 == 0)) {
                     color = p.waterLight
                 }
                 setFine(fx, fy, color)
@@ -282,13 +283,15 @@ object PixelSceneRenderer {
             val ripples = listOf(42 to 90, 74 to 98, 108 to 88, 128 to 102, 58 to 106, 92 to 82)
             ripples.forEachIndexed { idx, (rx, ry) ->
                 val phase = (frame + idx * 2) % 6
-                val rxRad = 3 + phase * 2
-                val ryRad = 1 + phase / 2
+                val rxRad = (3 + phase * 2) * detail
+                val ryRad = (1 + phase / 2) * detail
+                val fcx = rx * detail
+                val fcy = ry * detail
                 for (dx in -rxRad..rxRad) {
                     val norm = dx.toFloat() / rxRad.coerceAtLeast(1)
                     val dy = Math.round(kotlin.math.sqrt((1f - norm * norm).coerceAtLeast(0f)) * ryRad)
-                    setPx(rx + dx, ry + dy, p.reflection)
-                    setPx(rx + dx, ry - dy, p.reflection)
+                    setFine(fcx + dx, fcy + dy, p.reflection)
+                    setFine(fcx + dx, fcy - dy, p.reflection)
                 }
             }
         }
@@ -308,30 +311,28 @@ object PixelSceneRenderer {
             SceneTheme.CITY -> drawCityScene(state, frame, horizonY, p, ::setPx, ::fillRect)
         }
 
-        // 5. Foreground swaying reeds & seasonal accents
-        drawForegroundReeds(frame, p.silhouette, season, ::setPx)
+        // 5. Fine-resolution foreground swaying reeds & seasonal accents
+        drawForegroundReeds(frame, detail, fineW, fineH, p.silhouette, season, ::setFine)
 
         // 6. Weather precipitation overlays
         if (state == WeatherState.RAIN || state == WeatherState.THUNDERSTORM) {
-            val dropCount = if (state == WeatherState.THUNDERSTORM) 95 else 75
+            val dropCount = if (state == WeatherState.THUNDERSTORM) 105 else 80
             val offset = (frame * 5) % 16
-            // Thin fine-resolution rain streaks
             for (i in 0 until dropCount * 2) {
-                val fx = (i * 37 + offset * DETAIL) % FINE_W
-                val fy = (i * 23 + offset * 4) % FINE_H
-                for (k in 0 until 5) {
-                    val c = if (k < 3) p.reflection else p.waterLight
+                val fx = (i * 37 + offset * detail) % fineW
+                val fy = (i * 23 + offset * 4) % fineH
+                for (k in 0 until (detail * 2 + 2)) {
+                    val c = if (k < detail + 1) p.reflection else p.waterLight
                     setFine(fx - k / 2, fy + k, c)
                 }
             }
         } else if (state == WeatherState.SNOW) {
             val offset = (frame * 3) % 16
-            for (i in 0 until 150) {
-                val fx = (i * 41 + ((i + frame) % 6) * DETAIL) % FINE_W
-                val fy = (i * 19 + offset * 4) % FINE_H
+            for (i in 0 until 160) {
+                val fx = (i * 41 + ((i + frame) % 6) * detail) % fineW
+                val fy = (i * 19 + offset * 4) % fineH
                 setFine(fx, fy, p.celestial)
                 if (i % 3 == 0) {
-                    // Bigger flakes (2x2 fine) for depth
                     setFine(fx + 1, fy, p.celestial)
                     setFine(fx, fy + 1, p.celestial)
                     setFine(fx + 1, fy + 1, p.celestialGlow)
@@ -339,9 +340,10 @@ object PixelSceneRenderer {
             }
         }
 
-        val base = Bitmap.createBitmap(FINE_W, FINE_H, Bitmap.Config.ARGB_8888)
-        base.setPixels(pixels, 0, FINE_W, 0, 0, FINE_W, FINE_H)
-        val scaled = Bitmap.createScaledBitmap(base, FINE_W * SCALE, FINE_H * SCALE, false)
+        val base = Bitmap.createBitmap(fineW, fineH, Bitmap.Config.ARGB_8888)
+        base.setPixels(pixels, 0, fineW, 0, 0, fineW, fineH)
+        if (scale <= 1) return base
+        val scaled = Bitmap.createScaledBitmap(base, fineW * scale, fineH * scale, false)
         base.recycle()
         return scaled
     }
@@ -766,21 +768,6 @@ object PixelSceneRenderer {
         }
     }
 
-    private fun drawLightning(
-        x: Int,
-        y: Int,
-        color: Int,
-        setPx: (Int, Int, Int) -> Unit,
-        fillRect: (Int, Int, Int, Int, Int) -> Unit
-    ) {
-        fillRect(x, y, 2, 8, color)
-        fillRect(x - 3, y + 8, 5, 2, color)
-        fillRect(x - 3, y + 10, 2, 10, color)
-        fillRect(x - 5, y + 20, 4, 2, color)
-        setPx(x - 5, y + 22, color)
-        setPx(x - 6, y + 24, color)
-    }
-
     private fun drawPine(
         cx: Int,
         baseY: Int,
@@ -789,27 +776,56 @@ object PixelSceneRenderer {
         fillRect: (Int, Int, Int, Int, Int) -> Unit
     ) {
         for (row in 0 until height) {
-            val halfW = (row * 5) / height
+            val tierFactor = if (row > 2 && row % 4 == 0) -1 else 0
+            val halfW = ((row * 5) / height + tierFactor).coerceAtLeast(0)
             fillRect(cx - halfW, baseY - height + row, halfW * 2 + 1, 1, color)
         }
     }
 
-    private fun drawCloud(
+    private fun drawFineLightning(
         x: Int,
         y: Int,
+        detail: Int,
         color: Int,
-        fillRect: (Int, Int, Int, Int, Int) -> Unit
+        setFine: (Int, Int, Int) -> Unit,
+        fillFineRect: (Int, Int, Int, Int, Int) -> Unit
     ) {
-        fillRect(x + 4, y, 12, 4, color)
-        fillRect(x, y + 3, 22, 5, color)
-        fillRect(x + 6, y - 2, 8, 3, color)
+        val fx = x * detail
+        val fy = y * detail
+        val t = (detail / 2).coerceAtLeast(1)
+        fillFineRect(fx, fy, t + 1, 8 * detail, color)
+        fillFineRect(fx - 3 * detail, fy + 8 * detail, 4 * detail, t + 1, color)
+        fillFineRect(fx - 3 * detail, fy + 9 * detail, t + 1, 10 * detail, color)
+        fillFineRect(fx - 5 * detail, fy + 19 * detail, 3 * detail, t, color)
+        for (k in 0 until 4 * detail) {
+            setFine(fx - 5 * detail - k / 2, fy + 20 * detail + k, color)
+        }
+    }
+
+    private fun drawFineCloud(
+        x: Int,
+        y: Int,
+        detail: Int,
+        color: Int,
+        shadeColor: Int,
+        fillFineRect: (Int, Int, Int, Int, Int) -> Unit
+    ) {
+        val fx = x * detail
+        val fy = y * detail
+        fillFineRect(fx + 6 * detail, fy - 2 * detail, 8 * detail, 2 * detail, color)
+        fillFineRect(fx + 4 * detail, fy, 13 * detail, 3 * detail, color)
+        fillFineRect(fx, fy + 3 * detail, 22 * detail, 4 * detail, color)
+        fillFineRect(fx + detail, fy + 6 * detail, 20 * detail, 1, shadeColor)
     }
 
     private fun drawForegroundReeds(
         frame: Int,
+        detail: Int,
+        fineW: Int,
+        fineH: Int,
         color: Int,
         season: Season,
-        setPx: (Int, Int, Int) -> Unit
+        setFine: (Int, Int, Int) -> Unit
     ) {
         val accentColor = when (season) {
             Season.SPRING -> Color.parseColor("#FFB7C5")
@@ -822,33 +838,44 @@ object PixelSceneRenderer {
             3 -> -1
             else -> 0
         }
-        for (x in 0 until BASE_W step 3) {
+        val step = (detail + 1).coerceAtLeast(3)
+        for (fx in 0 until fineW step step) {
+            val logicalX = fx / detail
             val edgeH = when {
-                x < 30 || x > 130 -> 10 + (x % 7)
-                else -> 4 + ((x * 3) % 6)
+                logicalX < 30 || logicalX > 130 -> (10 + (logicalX % 7)) * detail
+                else -> (4 + ((logicalX * 3) % 6)) * detail
             }
-            val topY = BASE_H - edgeH
-            for (y in topY until BASE_H) {
-                val lean = if (y < topY + 4) sway else 0
-                setPx(x + lean, y, color)
-                if (y > BASE_H - 4) setPx(x + 1, y, color)
+            val topY = fineH - edgeH
+            for (fy in topY until fineH) {
+                val distFromTop = fy - topY
+                val lean = if (distFromTop < edgeH / 2) sway * (1 + distFromTop / detail) else 0
+                setFine(fx + lean, fy, color)
+                if (fy > fineH - 4 * detail) setFine(fx + 1, fy, color)
             }
-            if (x % 15 == 0 && edgeH >= 9) {
-                setPx(x + sway, topY - 1, accentColor)
-                setPx(x + sway, topY - 2, accentColor)
-            } else if (x % 12 == 0 && season != Season.SUMMER) {
-                setPx(x + sway, topY, accentColor)
+            if (logicalX % 11 == 0 && edgeH >= 8 * detail) {
+                setFine(fx + sway, topY - 1, accentColor)
+                setFine(fx + sway, topY - 2, accentColor)
+            } else if (logicalX % 9 == 0 && season != Season.SUMMER) {
+                setFine(fx + sway, topY, accentColor)
             }
         }
     }
 
-    private fun drawBird(x: Int, y: Int, color: Int, wingUp: Boolean, setPx: (Int, Int, Int) -> Unit) {
-        val wx = x % BASE_W
-        val wyOffset = if (wingUp) -1 else 1
-        setPx(wx - 2, y + wyOffset, color)
-        setPx(wx - 1, y, color)
-        setPx(wx, y + 1, color)
-        setPx(wx + 1, y, color)
-        setPx(wx + 2, y + wyOffset, color)
+    private fun drawFineBird(
+        x: Int,
+        y: Int,
+        detail: Int,
+        color: Int,
+        wingUp: Boolean,
+        setFine: (Int, Int, Int) -> Unit
+    ) {
+        val wx = (x % BASE_W) * detail
+        val wy = y * detail
+        val wyOffset = if (wingUp) -detail else detail
+        setFine(wx - 2 * detail, wy + wyOffset, color)
+        setFine(wx - detail, wy, color)
+        setFine(wx, wy + detail / 2, color)
+        setFine(wx + detail, wy, color)
+        setFine(wx + 2 * detail, wy + wyOffset, color)
     }
 }

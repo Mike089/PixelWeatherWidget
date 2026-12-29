@@ -218,7 +218,13 @@ private fun WeatherDetailsScreen(
 
     if (isDeskMode) {
         val deskScene = remember(active.state, sceneTheme, frame, data.city) {
-            PixelSceneRenderer.render(active.state, frame = frame, theme = sceneTheme, cityName = data.city).asImageBitmap()
+            PixelSceneRenderer.render(
+                active.state,
+                frame = frame,
+                theme = sceneTheme,
+                cityName = data.city,
+                highRes = true
+            ).asImageBitmap()
         }
         Box(
             modifier = Modifier
@@ -321,7 +327,13 @@ private fun WeatherDetailsScreen(
                 label = "heroCrossfade"
             ) { state ->
                 val sceneBmp = remember(state, sceneTheme, frame, data.city) {
-                    PixelSceneRenderer.render(state, frame = frame, theme = sceneTheme, cityName = data.city).asImageBitmap()
+                    PixelSceneRenderer.render(
+                        state,
+                        frame = frame,
+                        theme = sceneTheme,
+                        cityName = data.city,
+                        highRes = true
+                    ).asImageBitmap()
                 }
                 Image(
                     bitmap = sceneBmp,
